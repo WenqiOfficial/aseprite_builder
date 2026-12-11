@@ -48,6 +48,7 @@ expected=$(jq -c '[.[].package]' <<< "$targets")
 
 release_id=
 release_tag=
+release_url=
 publish=false
 matrix='[]'
 
@@ -72,26 +73,29 @@ else
     release_tag="aseprite-draft-$tag"
   fi
 
-  release=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-    jq -c --arg tag "$release_tag" 'first(.[][] | select(.tag_name == $tag)) // null')
+  # GraphQL can look up drafts by their pending tag before the Git ref exists.
+  release=$(gh api graphql \
+    -f "owner=${GITHUB_REPOSITORY%%/*}" -f "repo=${GITHUB_REPOSITORY#*/}" -f "tag=$release_tag" \
+    -f 'query=query($owner: String!, $repo: String!, $tag: String!) {
+      repository(owner: $owner, name: $repo) {
+        release(tagName: $tag) { databaseId isDraft url }
+      }
+    }' | jq -c '.data.repository.release')
   if [[ "$release" == null ]]; then
     notes="$RUNNER_TEMP/aseprite-release.md"
     jq -r '.body // ""' <<< "$upstream" > "$notes"
     printf '\n\n---\n\n' >> "$notes"
     cat release.md >> "$notes"
-    prerelease=()
-    if [[ $(jq -r '.prerelease' <<< "$upstream") == true ]]; then
-      prerelease=(--prerelease)
-    fi
-    gh release create "$release_tag" --repo "$GITHUB_REPOSITORY" \
-      --draft "${prerelease[@]}" --target "$GITHUB_SHA" \
-      --title "Aseprite $tag" --notes-file "$notes"
-    release=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-      jq -ce --arg tag "$release_tag" 'first(.[][] | select(.tag_name == $tag))')
+    prerelease=$(jq -r '.prerelease' <<< "$upstream")
+    release=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+      -f "tag_name=$release_tag" -f "target_commitish=$GITHUB_SHA" \
+      -f "name=Aseprite $tag" -F "body=@$notes" -F draft=true -F "prerelease=$prerelease" |
+      jq -c '{databaseId: .id, isDraft: .draft, url: .html_url}')
   fi
 
-  release_id=$(jq -er '.id' <<< "$release")
-  is_draft=$(jq -r '.draft' <<< "$release")
+  release_id=$(jq -er '.databaseId | numbers' <<< "$release")
+  release_url=$(jq -er '.url' <<< "$release")
+  is_draft=$(jq -r '.isDraft' <<< "$release")
   if [[ "$DELIVERY" == draft && "$is_draft" != true ]]; then
     fail "Release $release_tag has already been published. Draft delivery requires a draft Release."
   fi
@@ -116,6 +120,9 @@ printf '%s\n' \
 
 {
   printf '### Aseprite %s\n\nDelivery: `%s`\n\n' "$tag" "$DELIVERY"
+  if [[ -n "$release_url" ]]; then
+    printf '[Open Release](%s)\n\n' "$release_url"
+  fi
   if [[ "$matrix" == '[]' ]]; then
     printf 'All selected ZIP files are already available.\n'
   else
