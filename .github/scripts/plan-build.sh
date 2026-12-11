@@ -73,29 +73,43 @@ else
     release_tag="aseprite-draft-$tag"
   fi
 
-  # GraphQL can look up drafts by their pending tag before the Git ref exists.
-  release=$(gh api graphql \
-    -f "owner=${GITHUB_REPOSITORY%%/*}" -f "repo=${GITHUB_REPOSITORY#*/}" -f "tag=$release_tag" \
-    -f 'query=query($owner: String!, $repo: String!, $tag: String!) {
-      repository(owner: $owner, name: $repo) {
-        release(tagName: $tag) { databaseId isDraft url }
-      }
-    }' | jq -c '.data.repository.release')
+  # GitHub can expose a draft under an untagged-* name even when its Git tag exists.
+  draft_marker="<!-- aseprite-builder release $release_tag -->"
+  repo_releases="repos/$GITHUB_REPOSITORY/releases"
+  release=$(gh api --paginate --slurp "$repo_releases?per_page=100" |
+    jq -c --arg tag "$release_tag" --arg marker "$draft_marker" '
+      first(.[][] | select(.tag_name == $tag and .draft == false)) //
+      first(.[][] | select(.draft and
+        (.tag_name == $tag or ((.body // "") | contains($marker))))) //
+      null')
+  if [[ "$release" == null ]]; then
+    # Older drafts have no marker and can still be found by their pending tag.
+    legacy_id=$(gh api graphql \
+      -f "owner=${GITHUB_REPOSITORY%%/*}" -f "repo=${GITHUB_REPOSITORY#*/}" -f "tag=$release_tag" \
+      -f 'query=query($owner: String!, $repo: String!, $tag: String!) {
+        repository(owner: $owner, name: $repo) {
+          release(tagName: $tag) { databaseId }
+        }
+      }' | jq -r '.data.repository.release.databaseId // empty')
+    if [[ -n "$legacy_id" ]]; then
+      release=$(gh api "$repo_releases/$legacy_id")
+    fi
+  fi
   if [[ "$release" == null ]]; then
     notes="$RUNNER_TEMP/aseprite-release.md"
     jq -r '.body // ""' <<< "$upstream" > "$notes"
     printf '\n\n---\n\n' >> "$notes"
     cat release.md >> "$notes"
+    printf '\n\n%s\n' "$draft_marker" >> "$notes"
     prerelease=$(jq -r '.prerelease' <<< "$upstream")
-    release=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+    release=$(gh api --method POST "$repo_releases" \
       -f "tag_name=$release_tag" -f "target_commitish=$GITHUB_SHA" \
-      -f "name=Aseprite $tag" -F "body=@$notes" -F draft=true -F "prerelease=$prerelease" |
-      jq -c '{databaseId: .id, isDraft: .draft, url: .html_url}')
+      -f "name=Aseprite $tag" -F "body=@$notes" -F draft=true -F "prerelease=$prerelease")
   fi
 
-  release_id=$(jq -er '.databaseId | numbers' <<< "$release")
-  release_url=$(jq -er '.url' <<< "$release")
-  is_draft=$(jq -r '.isDraft' <<< "$release")
+  release_id=$(jq -er '.id | numbers' <<< "$release")
+  release_url=$(jq -er '.html_url' <<< "$release")
+  is_draft=$(jq -r '.draft' <<< "$release")
   if [[ "$DELIVERY" == draft && "$is_draft" != true ]]; then
     fail "Release $release_tag has already been published. Draft delivery requires a draft Release."
   fi
@@ -106,7 +120,7 @@ else
   if [[ "$FORCE_REBUILD" == true ]]; then
     matrix=$targets
   else
-    uploaded=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" |
+    uploaded=$(gh api --paginate --slurp "$repo_releases/$release_id/assets?per_page=100" |
       jq -c '[.[][] | select(.state == "uploaded" and .size > 0) | .name]')
     matrix=$(jq -c --argjson uploaded "$uploaded" 'map(select(.package as $p | $uploaded | index($p) | not))' \
       <<< "$targets")

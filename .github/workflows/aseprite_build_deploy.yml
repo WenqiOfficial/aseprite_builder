@@ -151,14 +151,9 @@ jobs:
         if: needs.plan.outputs.delivery != 'artifacts'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
           RELEASE_ID: ${{ needs.plan.outputs.release_id }}
           DELIVERY: ${{ needs.plan.outputs.delivery }}
-        run: |
-          if [[ "$DELIVERY" == draft ]]; then
-            gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -e '.draft' > /dev/null
-          fi
-          gh release upload "$RELEASE_TAG" "dist/$PACKAGE_NAME" --repo "$GITHUB_REPOSITORY" --clobber
+        run: bash .github/scripts/upload-release.sh
 
   publish:
     name: Publish complete Release
@@ -175,10 +170,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.plan.outputs.release_id }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
           EXPECTED_PACKAGES: ${{ needs.plan.outputs.expected }}
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" |
             jq -e --argjson expected "$EXPECTED_PACKAGES" '
               [ .[][] | select(.state == "uploaded" and .size > 0) | .name ] as $uploaded
               | ($expected - $uploaded) == []' > /dev/null
-          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false --jq '.html_url'
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -f "tag_name=$RELEASE_TAG" -F draft=false --jq '.html_url'
