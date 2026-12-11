@@ -1,172 +1,184 @@
-name: Build and deploy Aseprite
+name: Build Aseprite
 
 on:
   schedule:
-    - cron: '0 0 * * *'
-  workflow_dispatch:
+    - cron: '37 0 * * *'
   push:
-    branches:
-      - master
-      - fix
+    branches: [master, fix]
+    paths:
+      - '.github/workflows/aseprite_build_deploy*.yml'
+      - '.github/scripts/**'
+      - 'release.md'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Aseprite release tag (blank for latest stable)
+        type: string
+      platforms:
+        description: Platforms (all or comma-separated, blank for repository default)
+        type: string
+      delivery:
+        description: Where to save the ZIP files
+        type: choice
+        options: [repository-default, draft, release, artifacts]
+        default: repository-default
+      force_rebuild:
+        description: Rebuild even if the selected ZIP files already exist
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: aseprite-build
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 env:
-  BUILD_TYPE: Release
-  VersionTag: latest # latest / tags/tag_name
+  # Pin the official translation snapshot used by every platform.
+  STRINGS_REF: 0a3cef0b825be6b4e18dff331386380181b1d743
 
 jobs:
-  check-version:
-    name: Check latest Aseprite release
-    runs-on: ubuntu-latest
+  plan:
+    name: Check upstream and select builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
     outputs:
-      download_url: ${{ steps.version_info.outputs.download_url }}
-      latest_tag: ${{ steps.version_info.outputs.latest_tag }}
-      should_build: ${{ steps.should_build.outputs.should_build }}
-      upload_url: ${{ steps.create_release.outputs.upload_url }}
+      delivery: ${{ steps.plan.outputs.delivery }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      source_url: ${{ steps.plan.outputs.source_url }}
+      source_sha256: ${{ steps.plan.outputs.source_sha256 }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      release_id: ${{ steps.plan.outputs.release_id }}
+      publish: ${{ steps.plan.outputs.publish }}
+      expected: ${{ steps.plan.outputs.expected }}
     steps:
-    - name: Get latest version info
-      id: version_info
-      run: |
-        data=$(curl -sL https://api.github.com/repos/aseprite/aseprite/releases/${{ env.VersionTag }} )
-        LATEST_TAG=$(echo "${data}" | jq -r '.tag_name')
-        DOWNLOAD_URL=$(echo "${data}" | jq -r '.assets[].browser_download_url')
-        VERSION_INFO=$(echo "${data}" | jq -r '.body')
-        ADDITIONAL_INFO=$(curl -sL https://raw.githubusercontent.com/WenqiOfficial/aseprite_builder/master/release.md)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Resolve version, platforms and delivery
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+          PLATFORMS: ${{ inputs.platforms || vars.ASEPRITE_PLATFORMS || 'all' }}
+          DELIVERY: ${{ (inputs.delivery != 'repository-default' && inputs.delivery) || vars.ASEPRITE_DELIVERY || 'draft' }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
+        run: bash .github/scripts/plan-build.sh
 
-        echo "${LATEST_TAG}" > ${LATEST_TAG}.txt
-        echo "latest_tag=${LATEST_TAG}" >> $GITHUB_OUTPUT
-        echo "download_url=${DOWNLOAD_URL}" >> $GITHUB_OUTPUT
-        echo "version_info<<EOF" >> $GITHUB_OUTPUT
-        echo "$VERSION_INFO" >> $GITHUB_OUTPUT
-        echo "EOF" >> $GITHUB_OUTPUT
-        echo "additional_info<<EOF" >> $GITHUB_OUTPUT
-        echo "$ADDITIONAL_INFO" >> $GITHUB_OUTPUT
-        echo "EOF" >> $GITHUB_OUTPUT
-    - name: Load version from cache
-      id: version_check
-      uses: actions/cache@v3
-      with:
-        path: ${{ steps.version_info.outputs.latest_tag }}.txt
-        key: cached_version
-    - name: Should we start new build?
-      id: should_build
-      if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/fix' || steps.version_check.outputs.cache-hit != 'true'
-      run: echo "should_build=true" >> $GITHUB_OUTPUT
-    - name: Create Release
-      id: create_release
-      if: steps.should_build.outputs.should_build
-      # uses: actions/create-release@v1
-      uses: ncipollo/release-action@v1.20.0
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        allowUpdates: true
-        removeArtifacts: true
-        # tag_name: ${{ steps.version_info.outputs.latest_tag }}
-        tag: ${{ steps.version_info.outputs.latest_tag }}
-        # release_name: Aseprite ${{ steps.version_info.outputs.latest_tag }}
-        name: Aseprite ${{ steps.version_info.outputs.latest_tag }}
-        body: |
-          ${{ steps.version_info.outputs.version_info }}
-          ${{ steps.version_info.outputs.additional_info }}
-        draft: false
-        prerelease: false
-
-  build-aseprite:
-    name: Build Aseprite
-    needs: check-version
-    if: ${{ needs.check-version.outputs.should_build }}
-    runs-on: ${{ matrix.os }}
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 75
+    permissions:
+      contents: write
     strategy:
-       matrix:
-         os: [windows-latest, ubuntu-latest, macOS-latest]
-       fail-fast: false
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      PACKAGE_NAME: ${{ matrix.package }}
+      ASEPRITE_SOURCE_URL: ${{ needs.plan.outputs.source_url }}
+      ASEPRITE_SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
     steps:
-      - name: (Windows) Install dependencies
-        if: matrix.os == 'windows-latest'
-        uses: seanmiddleditch/gha-setup-ninja@v3
-      - name: (Windows) Remove OpenSLL from PATH
-        if: matrix.os == 'windows-latest'
-        shell: powershell
-        run: Remove-Item -Recurse -Force "C:\Program Files\OpenSSL\"
-      - name: (Ubuntu) Install dependencies
-        if: matrix.os == 'ubuntu-latest'
-        run: sudo apt update && sudo apt install -y cmake ninja-build libxcursor-dev libxi-dev libgl1-mesa-dev libfontconfig-dev x11-xserver-utils libxrandr-dev
-      - name: (macOS) Install dependencies
-        if: matrix.os == 'macOS-latest'
-        run: brew install ninja p7zip
-      - name: Get Skia from cache
-        id: skia-cache
-        uses: actions/cache@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Download upstream source and resolve its Skia version
+        id: source
+        run: bash .github/scripts/build.sh source
+
+      - name: Restore Skia
+        id: skia
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: skia
-          key: skia-${{ matrix.os }}-cache
-      - name: Download Skia if not in cache (linux)
-        if: steps.skia-cache.outputs.cache-hit != 'true' && matrix.os == 'ubuntu-latest'
-          # curl -o Skia-${{ runner.os }}-Release-X64.zip -L https://github.com/aseprite/skia/releases/download/m102-861e4743af/Skia-${{ runner.os }}-Release-x64-libstdc++.zip
-        run: |
-          curl -o Skia-${{ runner.os }}-Release-X64.zip -L https://github.com/aseprite/skia/releases/download/m124-08a5439a6b/Skia-${{ runner.os }}-Release-x64.zip
-          unzip Skia-${{ runner.os }}-Release-X64.zip -d skia
-      - name: Download Skia if not in cache
-        if: steps.skia-cache.outputs.cache-hit != 'true' && matrix.os != 'ubuntu-latest'
-          # curl -o Skia-${{ runner.os }}-Release-X64.zip -L https://github.com/aseprite/skia/releases/download/m102-861e4743af/Skia-${{ runner.os }}-Release-x64.zip
-        run: |
-          curl -o Skia-${{ runner.os }}-Release-X64.zip -L https://github.com/aseprite/skia/releases/download/m124-08a5439a6b/Skia-${{ runner.os }}-Release-x64.zip
-          unzip Skia-${{ runner.os }}-Release-X64.zip -d skia
-      - name: Download Aseprite release
-        run: |
-          curl -o Aseprite-source.zip -L ${{ needs.check-version.outputs.download_url }}
-          unzip Aseprite-source.zip -d aseprite
-          mkdir -p aseprite/build
-      - name: (Windows) Set architecture for the produced binary
-        if: matrix.os == 'windows-latest'
-        shell: cmd
-        run: call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64
-      - name: (Windows) Setting Visual Studio build environment variables and paths
-        if: matrix.os == 'windows-latest'
-        uses: seanmiddleditch/gha-setup-vsdevenv@v4
-      - name: (Windows) Run CMake
-        if: matrix.os == 'windows-latest'
-        working-directory: aseprite/build
-        shell: pwsh
-        run: cmake -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DCMAKE_IGNORE_PATH='C:/ProgramData/chocolatey/bin/;C:/Strawberry/c/bin/' -DLAF_BACKEND=skia -DSKIA_DIR="$(Convert-Path ../../skia)" -DSKIA_LIBRARY_DIR="$(Convert-Path ../../skia/out/Release-x64)" -DSKIA_LIBRARY="$(Convert-Path ../../skia/out/Release-x64/skia.lib)" -G Ninja ..
-      - name: (Ubuntu) Run CMake
-        if: matrix.os == 'ubuntu-latest'
-        working-directory: aseprite/build
-        run: cmake -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DLAF_BACKEND=skia -DSKIA_DIR=$(realpath ../../skia) -DSKIA_LIBRARY_DIR=$(realpath ../../skia/out/Release-x64) -G Ninja ..
-      - name: (macOS) Run CMake
-        if: matrix.os == 'macOS-latest'
-        working-directory: aseprite/build
-        run: cmake -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=10.9 -DCMAKE_OSX_SYSROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -DLAF_BACKEND=skia -DSKIA_DIR=$(realpath ../../skia) -DSKIA_LIBRARY_DIR=$(realpath ../../skia/out/Release-x64) -G Ninja ..
-      - name: Run Ninja
-        working-directory: aseprite/build
-        run: ninja aseprite -j$(nproc)
-      - name: Clean up build
-        working-directory: aseprite/build/bin
-        shell: bash
-        run: rm -f gen modp_b64_gen gen.exe gen.exe.manifest modp_b64_gen.exe modp_b64_gen.exe.manifest
-      - name: (Windows) Make portable zip
-        working-directory: aseprite/build/bin
-        run: echo '# This file is here so Aseprite behaves as a portable program' > aseprite.ini
-      - name: Create release
-        working-directory: aseprite/build/bin
-        run: 7z -tzip a Aseprite-${{ needs.check-version.outputs.latest_tag }}-${{ runner.os }}.zip *
-      - name: Upload release
-        uses: actions/upload-release-asset@v1
+          key: skia-v1-${{ steps.source.outputs.skia_key }}
+      - name: Download prebuilt Skia
+        if: steps.skia.outputs.cache-hit != 'true'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SKIA_URL: ${{ steps.source.outputs.skia_url }}
+        run: bash .github/scripts/build.sh skia
+      - name: Save Skia
+        if: steps.skia.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          upload_url: ${{ needs.check-version.outputs.upload_url }}
-          asset_path: aseprite/build/bin/Aseprite-${{ needs.check-version.outputs.latest_tag }}-${{ runner.os }}.zip
-          asset_name: Aseprite-${{ needs.check-version.outputs.latest_tag }}-${{ runner.os }}.zip
-          asset_content_type: application/zip
-      - name: GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v1
+          path: skia
+          key: ${{ steps.skia.outputs.cache-primary-key }}
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ccache libx11-dev libxcursor-dev libxi-dev \
+            libxrandr-dev libgl1-mesa-dev libfontconfig1-dev
+      - name: Enable compiler cache
+        if: runner.os != 'Windows'
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
         with:
-          files: aseprite/build/bin/Aseprite-${{ needs.check-version.outputs.latest_tag }}-${{ runner.os }}.zip
-          tag_name: ${{ needs.check-version.outputs.latest_tag }}
-      # - name: Realease Artifact
-      #   uses: actions/upload-artifact@v4
-      #   with:
-      #     name: Aseprite-${{ needs.check-version.outputs.latest_tag }}-${{ runner.os }}.zip
-      #     path: aseprite/build/bin/Aseprite-${{ needs.check-version.outputs.latest_tag }}-${{ runner.os }}.zip
+          key: aseprite-release-${{ matrix.image }}
+          max-size: 350M
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4.1.1
+        with:
+          arch: x64
+
+      - name: Configure and build with CMake and Ninja
+        run: bash .github/scripts/build.sh compile
+      - name: Add translations and package
+        run: bash .github/scripts/build.sh package
+
+      - name: Upload Actions artifact
+        if: needs.plan.outputs.delivery == 'artifacts'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.package }}
+          path: dist/${{ matrix.package }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+      - name: Upload ZIP to the selected Release
+        if: needs.plan.outputs.delivery != 'artifacts'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          RELEASE_ID: ${{ needs.plan.outputs.release_id }}
+          DELIVERY: ${{ needs.plan.outputs.delivery }}
+        run: |
+          if [[ "$DELIVERY" == draft ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -e '.draft' > /dev/null
+          fi
+          gh release upload "$RELEASE_TAG" "dist/$PACKAGE_NAME" --repo "$GITHUB_REPOSITORY" --clobber
+
+  publish:
+    name: Publish complete Release
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.plan.outputs.publish == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Verify ZIP files and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.plan.outputs.release_id }}
+          EXPECTED_PACKAGES: ${{ needs.plan.outputs.expected }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" |
+            jq -e --argjson expected "$EXPECTED_PACKAGES" '
+              [ .[][] | select(.state == "uploaded" and .size > 0) | .name ] as $uploaded
+              | ($expected - $uploaded) == []' > /dev/null
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false --jq '.html_url'

@@ -1,59 +1,39 @@
-# Aseprite Github Actions Builder
+# Aseprite Actions Builder
 
-[English](https://github.com/WenqiOfficial/aseprite_builder/blob/master/README.md) | [简体中文](https://github.com/WenqiOfficial/aseprite_builder/blob/master/README-chs.md)
+English · [简体中文](./README-chs.md)
 
-# What is it
-Automated workflow for GitHub Actions which builds Aseprite for Windows, Linux, macOS.</br>
-By using GitHub actions there is no need for manual compilation and it does not contain malware.</br>
-To adhere to the EULA of Aseprite, this workflow does not upload the binary in a public accessible space like artifacts.</br>
-The release can be found within the releases as a draft (only visible for repo owner).
+Build Aseprite from its official source releases on GitHub Actions. The workflow packages Windows x64, Linux x64, macOS Apple Silicon, and macOS Intel builds. The Windows ZIP is portable, the macOS ZIP contains `Aseprite.app`, and the Linux ZIP contains `aseprite` and its data directory. Linux packages are built on Ubuntu 24.04.
 
-# How to use
-1. Clone or fork this repo.
-2. Edit `/.github/workflows/aseprite_build_deploy.yml`
-3. Find and edit the **os** line and remove the os you don't need.
+## Run a build
 
-        strategy:
-            matrix:
-                os: [windows-latest, ubuntu-latest, macOS-latest]
-4. Save and commit.
-5. On every push to master and every day, the workflow will check for new Aseprite releases.
-6. **You can also start a build manually with `/.actions/workflows/aseprite_build_deploy_manually.yml`**
-7. Waiting for Action's building.
-8. Find final files in your Github Release !
-        
-# Technical details
-This workflow follows the instructions as described at [Aseprite repo](https://github.com/aseprite/aseprite/blob/master/INSTALL.md)
+1. Fork or clone this repository and enable **Build Aseprite** under **Actions** on GitHub.
+2. Select **Run workflow**. Leave `tag` blank for the latest stable release, or enter a release tag such as `v1.3.18.6`. Older releases need an official source ZIP with LAF and must support the current build tools.
+3. Select platforms with a comma-separated list such as `windows-x64,macos-arm64`. Use `all` for all four platforms. Select `force_rebuild` to build platforms whose ZIP files already exist.
 
-1. Every day check if there is a new Aseprite release on GitHub (by comparing against cached version)
-2. If newer version then create a draft Release where the build job can put the binaries.
-3. Start building
-4. Get Skia from cache, if not in cache then download it
-5. Use CMake and Ninja to compile
-6. Create zip of release and upload to draft Release from step 2
+The workflow checks upstream daily at 00:37 UTC and on pushes to `master` or `fix` that change the workflow, build scripts, or release notes.
 
-**IF run error with `libcrypto-1_1-x64.dll`**
+## Repository defaults
 
-1. Download [libcrypto-1_1-x64.dll](https://github.com/WenqiOfficial/aseprite_builder/raw/master/libcrypto-1_1-x64.dll)
-2. Put `libcrypto-1_1-x64.dll` into `C:\Windows\System32`
+Set these in **Settings → Secrets and variables → Actions → Variables**. Values entered when running the workflow take precedence.
 
-**中文汉化包**
-[Aseprite-Simplified-Chinese](https://github.com/J-11/Aseprite-Simplified-Chinese/blob/master/README.md)
+| Variable | Default | Values |
+| --- | --- | --- |
+| `ASEPRITE_PLATFORMS` | `all` | `all` or a comma-separated list of `windows-x64`, `linux-x64`, `macos-arm64`, and `macos-x64` |
+| `ASEPRITE_DELIVERY` | `draft` | `draft`, `release`, or `artifacts` |
 
-# Build times
-Every month you have 2000 free minutes from GitHub.</br>
-Different Operating Systems costs different amounts of minutes, see [billing for GitHub Actions](https://help.github.com/en/github/setting-up-and-managing-billing-and-payments-on-github/about-billing-for-github-actions#about-billing-for-github-actions)</br>
-So building for all three Operating Systems will cost 130 minutes (20 * 2+10 * 1+8 * 10)</br>
-That is why we recommend you to modify the **os** line to only build for the OS that you need.
-|Operating System|Minutes|Minute multiplier
-|---|---|---|
-|Windows|20|2|
-|Ubuntu|10|1|
-|macOS|8|10|
+| Delivery | Where to download and what to expect |
+| --- | --- |
+| `draft` | Find the ZIPs under **Releases** in the `aseprite-draft-<version>` draft. Users with push access can open it. Each platform uploads its ZIP as it finishes. |
+| `release` | Find the ZIPs under **Releases** on the upstream version tag. New releases go public once all selected ZIPs are available. Missing ZIPs can be added to an existing public release. |
+| `artifacts` | Download the ZIPs from the workflow run’s **Artifacts** section. Repository readers can download them until the retention period expires. Automatic checks rebuild missing or expired artifacts. |
 
-# References to other Aseprite builders
-- https://github.com/haxpor/aseprite-macos-buildsh => Script which lets you build automatically on macOS
-- https://github.com/Insouciant21/action_aseprite => Uses GitHub Actions, but currently has unoptimized binaries and these are publicly available which goes against Aseprite EULA
+The standard Aseprite license allows personal builds and restricts redistribution to third parties. Readers of a public repository can also download its Actions artifacts. Use public delivery only when you have permission to distribute the binaries. [Aseprite licensing FAQ](https://www.aseprite.org/faq/#can-i-redistribute-aseprite)
 
-# Support Aseprite
-Keep supporting Aseprite at https://aseprite.org/#buy
+## Build and packaging details
+
+- The workflow checks actual ZIPs for the selected version and builds only the missing platforms unless forced. Successful uploads are reused after a partial failure.
+- The release’s LAF script selects the matching Skia archive. The workflow caches prebuilt Skia by version and platform, and uses a compiler cache on Linux and macOS.
+- Windows uses native Schannel and CNG. Packaging checks the executable’s imports and fails if it detects an OpenSSL crypto or TLS DLL.
+- Packages include a pinned set of official translations with the CC BY 4.0 license and contributor credits. Choose a language in **Edit → Preferences → General → Language**. Missing translations fall back to the English strings shipped with the selected Aseprite release. [Aseprite translations](https://github.com/aseprite/strings)
+
+[Upstream build instructions](https://github.com/aseprite/aseprite/blob/main/INSTALL.md) · [Buy Aseprite](https://www.aseprite.org/#buy)

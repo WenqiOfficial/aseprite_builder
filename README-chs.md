@@ -1,62 +1,39 @@
-# Aseprite Github Actions Builder
+# Aseprite 自动构建
 
-[English](https://github.com/WenqiOfficial/aseprite_builder/blob/master/README.md) | [简体中文](https://github.com/WenqiOfficial/aseprite_builder/blob/master/README-chs.md)
+[English](./README.md) · 简体中文
 
-# 实现功能
-通过Github Actions自动构建macOS、Ubuntu、Windows的Aseprite</br>
-不包含任何恶意代码</br>
-可选构建后的程序文件不会公开发布.</br>
-可选仅在Actions draft可见(仅库所有者可见).
+使用 GitHub Actions 从 Aseprite 官方源码构建 Windows x64、Linux x64、macOS Apple Silicon 和 macOS Intel 版。Windows ZIP 解压后可直接运行，macOS ZIP 内含 `Aseprite.app`，Linux ZIP 内含 `aseprite` 和资源目录。Linux 包基于 Ubuntu 24.04 构建。
 
-# 使用方法
-1. Clone 或者 Fork 本仓库.
-2. 按照你的需求编辑Actions配置文件 `/.github/workflows/aseprite_build_deploy.yml`
-3. 编辑 **os** 行，选择你需要构建的平台.(可选)
+## 使用方法
 
-        strategy:
-            matrix:
-                os: [windows-latest, ubuntu-latest, macOS-latest]
-4. 保存并提交.
-5. 前往 Actions 并启用.
-8. 等待自动构建或是手动开始构建.
-9. 从 Github Release 找到构建完成的文件.
-        
-# 代码实现
-Actions 代码参照 [Aseprite repo](https://github.com/aseprite/aseprite/blob/master/INSTALL.md)
+1. Fork 或克隆本仓库，在 GitHub 的 **Actions** 页面启用 **Build Aseprite**。
+2. 点击 **Run workflow** 发起构建。`tag` 留空会选用上游最新稳定版，也可以填写发布标签，例如 `v1.3.18.6`。历史版本需提供含 LAF 的官方源码 ZIP，并兼容当前构建工具链。
+3. 可用逗号指定平台，例如 `windows-x64,macos-arm64`。`all` 会构建四个平台。选中 `force_rebuild` 可重新编译已有产物的平台。
 
-1. 每日定时检查、当本仓库有新提交、手动执行时便会与上游仓库Release对比.
-2. 当上游仓库存在新的Release时将会启动执行系统版本的构建任务.
+流程每天北京时间 08:37 检查上游。在 `master` 或 `fix` 分支推送工作流、构建脚本或发布说明的改动也会触发检查。
 
-构建过程：
-1. 从缓存获取 Skia.
-2. 使用 CMake & Ninja 构建.
-3. 将构建好的文件打包并上传至仓库Release中.
+## 仓库默认值
 
-# 附加说明
+在 **Settings → Secrets and variables → Actions → Variables** 设置。手动运行时填写的值优先。
 
-**如果运行构建好的文件出现 `libcrypto-1_1-x64.dll` 文件报错**
+| 变量 | 默认值 | 可选值 |
+| --- | --- | --- |
+| `ASEPRITE_PLATFORMS` | `all` | `all`，或由 `windows-x64`、`linux-x64`、`macos-arm64`、`macos-x64` 组成的逗号分隔列表 |
+| `ASEPRITE_DELIVERY` | `draft` | `draft`、`release`、`artifacts` |
 
-1. 下载 [libcrypto-1_1-x64.dll](https://github.com/WenqiOfficial/aseprite_builder/raw/master/libcrypto-1_1-x64.dll).
-2. 将 `libcrypto-1_1-x64.dll` 放至 `C:\Windows\System32` 中.
+| 交付方式 | 下载位置和行为 |
+| --- | --- |
+| `draft` | 到 **Releases** 的 `aseprite-draft-<版本>` 草稿中下载。有仓库推送权限的用户可访问。各平台的 ZIP 在构建成功后分别加入草稿。 |
+| `release` | 到 **Releases** 的上游版本标签中下载。新 Release 在所选平台的 ZIP 齐备后公开发布。已有公开 Release 可补传缺失平台。 |
+| `artifacts` | 到对应 **Actions** 运行的 **Artifacts** 区下载 ZIP。仓库读者可下载，文件按仓库的保留期过期。自动检查会补建已过期或缺失的产物。 |
 
-**中文汉化包**
-[Aseprite-Simplified-Chinese](https://github.com/J-11/Aseprite-Simplified-Chinese/blob/master/README.md).
+Aseprite 的标准许可允许为个人用途编译，对向第三方分发有明确限制。公开仓库的 Actions 产物也可被仓库读者下载。公开交付仅适用于已获得相应分发授权的情况。[Aseprite 官方许可说明](https://www.aseprite.org/faq/#can-i-redistribute-aseprite)
 
-# 构建用时
-Github每月会提供2000分钟的Actions余额(应该够用了...吧).</br>
-不同系统的构建任务同样会消耗不同的Actions余额 [billing for GitHub Actions](https://help.github.com/en/github/setting-up-and-managing-billing-and-payments-on-github/about-billing-for-github-actions#about-billing-for-github-actions)</br>
-构建所有系统大约会消耗 114 分钟余额 (12 * 2 + 10 * 1 + 8 * 10)</br>
-总之还是推荐用到什么系统就构建对应系统.
+## 构建与打包
 
-|系统|用时(分钟)|倍率
-|---|---|---|
-|Windows|12|2|
-|Ubuntu|10|1|
-|macOS|8|10|
+- **增量执行**。按版本和平台检查实际 ZIP。相同版本只构建缺失平台，失败后也能复用已上传的平台产物。旧流程的固定版本缓存键无法区分上游发布，也无法代表各平台的成功状态。
+- **复用上游依赖**。普通版和 Pro 合并为一个矩阵。源码 ZIP 中的 LAF 脚本决定该版本应使用的 Skia。每个平台只在相应缓存未命中时下载预编译 Skia。Linux 和 macOS 还复用 C/C++ 编译缓存。Ninja 根据运行器资源调度并行编译。
+- **Windows 加密依赖**。使用系统 Schannel 和 CNG，避免 cURL 或 libarchive 引入运行器上的 OpenSSL 动态库。打包前检查 EXE 的导入表，如果发现 `libcrypto*.dll` 或 `libssl*.dll`，构建会失败并打印依赖清单。
+- **官方多语言**。打包时加入固定版本的官方翻译，包括简体中文、繁体中文、日语和韩语，并附带 CC BY 4.0 许可证和作者信息。启动后到 **Edit → Preferences → General → Language** 选择语言。未翻译的字符串会回退到当前 Aseprite 版本自带的英文。[Aseprite 官方翻译仓库](https://github.com/aseprite/strings)
 
-# 参考的其他库
-- [aseprite-macos-buildsh](https://github.com/haxpor/aseprite-macos-buildsh)
-- [action_aseprite](https://github.com/Insouciant21/action_aseprite)
-
-# 支持 Aseprite 开发！
-[Buy Aseprite](https://aseprite.org/#buy)
+[Aseprite 上游构建说明](https://github.com/aseprite/aseprite/blob/main/INSTALL.md) · [购买 Aseprite](https://www.aseprite.org/#buy)
