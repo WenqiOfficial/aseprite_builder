@@ -43,7 +43,7 @@ targets=$(jq -cn --arg platforms "$PLATFORMS" --arg tag "$tag" '
   | (if $selection == "all" then $targets | keys else $selection | split(",") | unique end)
   | map(. as $platform
         | ($targets[.] // error("Unknown platform: " + .))
-          + {platform: $platform, package: ("Aseprite-" + $tag + "-" + $platform + ".zip")})')
+          + {platform: $platform, package: ("Aseprite-" + $tag + "-" + $platform + "-pixel-theme.zip")})')
 expected=$(jq -c '[.[].package]' <<< "$targets")
 
 release_id=

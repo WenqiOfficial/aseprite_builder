@@ -29,11 +29,25 @@
 
 Aseprite 的标准许可允许为个人用途编译，对向第三方分发有明确限制。公开仓库的 Actions 产物也可被仓库读者下载。公开交付仅适用于已获得相应分发授权的情况。[Aseprite 官方许可说明](https://www.aseprite.org/faq/#can-i-redistribute-aseprite)
 
+## 使用翻译和字体主题
+
+下载文件名以 `-pixel-theme.zip` 结尾的版本。解压启动后，在 **编辑 → 首选项 → 常规 → 语言** 选择语言，再到 **首选项 → 主题** 选择相应的 **Universal Pixel Theme**。内置主题均有亮色和暗色版本。
+
+| 语言 | 主题名称中的字样 |
+| --- | --- |
+| 简体中文 | Simplified Chinese |
+| 繁體中文 | Traditional Chinese |
+| 日本語 | Japanese |
+| 한국어 | Korean |
+| 英语及其他使用拉丁字形的语言 | Latin |
+
+切换语言后，如果主页仍显示旧文案，重启 Aseprite。
+
 ## 构建与打包
 
 - **增量执行**。按版本和平台检查实际 ZIP。相同版本只构建缺失平台，失败后也能复用已上传的平台产物。旧流程的固定版本缓存键无法区分上游发布，也无法代表各平台的成功状态。
 - **复用上游依赖**。普通版和 Pro 合并为一个矩阵。源码 ZIP 中的 LAF 脚本决定该版本应使用的 Skia。每个平台只在相应缓存未命中时下载预编译 Skia。Linux 和 macOS 还复用 C/C++ 编译缓存。Ninja 根据运行器资源调度并行编译。
 - **Windows 加密依赖**。使用系统 Schannel 和 CNG，避免 cURL 或 libarchive 引入运行器上的 OpenSSL 动态库。打包前检查 EXE 的导入表，如果发现 `libcrypto*.dll` 或 `libssl*.dll`，构建会失败并打印依赖清单。
-- **官方多语言**。打包时加入固定版本的官方翻译，包括简体中文、繁体中文、日语和韩语，并附带 CC BY 4.0 许可证和作者信息。启动后到 **Edit → Preferences → General → Language** 选择语言。未翻译的字符串会回退到当前 Aseprite 版本自带的英文。[Aseprite 官方翻译仓库](https://github.com/aseprite/strings)
+- **官方翻译与字体主题**。翻译使用固定版本的官方词条。主题使用 TakWolf 的 `1.3.18.1-build-2` 发布文件，按 SHA-256 校验，并为各语言变体分配独立的扩展名称和主题 ID。包内保留翻译、主题和字体的许可及署名。[Aseprite 官方翻译](https://github.com/aseprite/strings) · [TakWolf 字体主题](https://github.com/TakWolf/aseprite-universal-pixel-theme/releases/tag/1.3.18.1-build-2)
 
 [Aseprite 上游构建说明](https://github.com/aseprite/aseprite/blob/main/INSTALL.md) · [购买 Aseprite](https://www.aseprite.org/#buy)

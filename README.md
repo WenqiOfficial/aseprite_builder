@@ -29,11 +29,17 @@ Set these in **Settings → Secrets and variables → Actions → Variables**. V
 
 The standard Aseprite license allows personal builds and restricts redistribution to third parties. Readers of a public repository can also download its Actions artifacts. Use public delivery only when you have permission to distribute the binaries. [Aseprite licensing FAQ](https://www.aseprite.org/faq/#can-i-redistribute-aseprite)
 
+## Choose a language and font theme
+
+Download the package ending in `-pixel-theme.zip`. After extracting and opening it, choose your language in **Edit → Preferences → General → Language**. Then choose the matching **Universal Pixel Theme** under **Preferences → Theme**.
+
+The preinstalled themes have light and dark variants for Simplified Chinese, Traditional Chinese, Japanese, Korean, and Latin. Restart Aseprite if the home screen still shows the previous language after switching.
+
 ## Build and packaging details
 
 - The workflow checks actual ZIPs for the selected version and builds only the missing platforms unless forced. Successful uploads are reused after a partial failure.
 - The release’s LAF script selects the matching Skia archive. The workflow caches prebuilt Skia by version and platform, and uses a compiler cache on Linux and macOS.
 - Windows uses native Schannel and CNG. Packaging checks the executable’s imports and fails if it detects an OpenSSL crypto or TLS DLL.
-- Packages include a pinned set of official translations with the CC BY 4.0 license and contributor credits. Choose a language in **Edit → Preferences → General → Language**. Missing translations fall back to the English strings shipped with the selected Aseprite release. [Aseprite translations](https://github.com/aseprite/strings)
+- Packages include pinned official translations and TakWolf’s Universal Pixel Theme `1.3.18.1-build-2`. The workflow checks each theme download against its published SHA-256 and assigns distinct extension names and theme IDs so the variants can coexist. The packages include license and attribution files for the translations, themes, and fonts. [Aseprite translations](https://github.com/aseprite/strings) · [TakWolf pixel themes](https://github.com/TakWolf/aseprite-universal-pixel-theme/releases/tag/1.3.18.1-build-2)
 
 [Upstream build instructions](https://github.com/aseprite/aseprite/blob/main/INSTALL.md) · [Buy Aseprite](https://www.aseprite.org/#buy)

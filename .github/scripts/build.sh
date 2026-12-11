@@ -3,18 +3,52 @@ set -euo pipefail
 
 download() {
   curl --fail --silent --show-error --location --retry 3 --output "$2" "$1"
+  if [[ -n "${3:-}" ]]; then
+    local checksum
+    checksum=$(cmake -E sha256sum "$2")
+    if [[ "${checksum%% *}" != "$3" ]]; then
+      printf '%s failed SHA-256 verification.\n' "$2" >&2
+      exit 1
+    fi
+  fi
+}
+
+install_pixel_themes() {
+  local data_dir=$1
+  local version=1.3.18.1-build-2
+  local release_url="https://github.com/TakWolf/aseprite-universal-pixel-theme/releases/download/$version"
+  local locale label digest asset extension
+
+  while IFS='|' read -r locale label digest; do
+    asset="universal-pixel-theme-$locale-v$version.aseprite-extension"
+    extension="$data_dir/extensions/universal-pixel-theme-$locale"
+    download "$release_url/$asset" "$asset" "$digest"
+    mkdir -p "$extension"
+    (cd "$extension" && cmake -E tar xf "$OLDPWD/$asset")
+    rm "$asset"
+
+    # Upstream locale variants share package and theme IDs.
+    jq --arg suffix "-$locale" --arg label "$label" '
+      .name += $suffix
+      | .displayName += (" (" + $label + ")")
+      | .contributes.themes[].id += $suffix
+    ' "$extension/package.json" > "$extension/package.json.tmp"
+    mv "$extension/package.json.tmp" "$extension/package.json"
+    printf '%s\n' "TakWolf Universal Pixel Theme $version ($locale)" "$release_url/$asset" \
+      'The bundle adds a locale suffix to the extension name, display name and theme IDs.' \
+      > "$extension/ATTRIBUTION.txt"
+  done <<'THEMES'
+zh_hans|Simplified Chinese|f8ccefb6c40a3e8698cb1560e1ef4e1e5bf94ea9e10f7dd40d9e55855426d118
+zh_hant|Traditional Chinese|3cc6e87d5a388b02e3a542727423e78a1c2e8a60f0921f9353343473b80621c6
+ja|Japanese|526b6758b7c8f52b07a6183883d187d33a61767fd93e889a43761e191bcadf65
+ko|Korean|5678fe79e63c1cb64b3ef59ffa0bdeb473ad2fb5abc25081c2cd7e479ada7fbe
+latin|Latin|c38298a173bb8ce4f05a3d49a53b557aa299a0e489eb28c4f0e3f22c4288505a
+THEMES
 }
 
 case "$1" in
   source)
-    download "$ASEPRITE_SOURCE_URL" aseprite-source.zip
-    if [[ -n "$ASEPRITE_SOURCE_SHA256" ]]; then
-      checksum=$(cmake -E sha256sum aseprite-source.zip)
-      if [[ "${checksum%% *}" != "$ASEPRITE_SOURCE_SHA256" ]]; then
-        printf 'Aseprite source ZIP failed SHA-256 verification.\n' >&2
-        exit 1
-      fi
-    fi
+    download "$ASEPRITE_SOURCE_URL" aseprite-source.zip "$ASEPRITE_SOURCE_SHA256"
     mkdir -p aseprite
     (cd aseprite && cmake -E tar xf ../aseprite-source.zip)
     rm aseprite-source.zip
@@ -90,6 +124,7 @@ case "$1" in
     done
     cp translations/LICENSE.txt "$data/strings/LICENSE-translations.txt"
     cp translations/README.md "$data/strings/AUTHORS-translations.md"
+    install_pixel_themes "$data"
 
     mkdir -p dist
     cd build/bin

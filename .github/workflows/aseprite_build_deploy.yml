@@ -135,7 +135,7 @@ jobs:
 
       - name: Configure and build with CMake and Ninja
         run: bash .github/scripts/build.sh compile
-      - name: Add translations and package
+      - name: Bundle translations and TakWolf pixel themes
         run: bash .github/scripts/build.sh package
 
       - name: Upload Actions artifact
